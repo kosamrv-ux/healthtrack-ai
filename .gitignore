@@ -1,0 +1,168 @@
+# =============================================================================
+# HealthTrack AI — .gitignore
+# Covers: Elixir/Phoenix, React/TypeScript/Vite, Python, Docker, AWS, general
+# =============================================================================
+
+# --- Elixir / Phoenix ---
+/_build/
+/cover/
+/deps/
+/doc/
+/.fetch
+erl_crash.dump
+*.ez
+*.beam
+/tmp/
+backend/_build/
+backend/cover/
+backend/deps/
+backend/doc/
+backend/.fetch
+backend/tmp/
+backend/priv/static/
+# Ignore uploaded files
+backend/priv/uploads/
+
+# Phoenix secrets and compiled assets
+backend/config/*.secret.exs
+backend/config/runtime.exs.bak
+
+# Mix lock is committed, but generated files are not
+# backend/mix.lock  <-- keep this committed
+
+# --- Python AI Service ---
+ai-service/__pycache__/
+ai-service/*.py[cod]
+ai-service/*$py.class
+ai-service/*.so
+ai-service/.venv/
+ai-service/venv/
+ai-service/env/
+ai-service/.env
+ai-service/dist/
+ai-service/build/
+ai-service/*.egg-info/
+ai-service/.pytest_cache/
+ai-service/.mypy_cache/
+ai-service/.ruff_cache/
+ai-service/htmlcov/
+ai-service/.coverage
+ai-service/coverage.xml
+
+# --- Node / React / Vite ---
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/.env
+frontend/.env.local
+frontend/.env.*.local
+frontend/coverage/
+
+# General node_modules at any depth
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+.yarn/cache/
+.yarn/unplugged/
+
+# Vite build artifacts
+dist/
+dist-ssr/
+*.local
+
+# TypeScript
+*.tsbuildinfo
+
+# --- Environment & Secrets ---
+.env
+.env.local
+.env.development
+.env.production
+.env.staging
+.env.test
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets/
+.secrets/
+
+# --- Docker ---
+# Keep docker-compose.yml and Dockerfiles tracked
+# Ignore local override files
+docker-compose.override.yml
+docker-compose.local.yml
+.docker/
+
+# --- Database ---
+*.sqlite
+*.sqlite3
+*.db
+dump.rdb
+*.rdb
+
+# --- IDE / Editors ---
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+.AppleDouble
+.LSOverride
+
+# JetBrains
+*.iml
+*.iws
+*.ipr
+.idea/
+
+# VSCode (keep .vscode/extensions.json and settings.json for recommendations)
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/launch.json
+
+# --- OS ---
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# --- Logs ---
+logs/
+*.log
+*.log.*
+log/
+
+# --- AWS / Terraform ---
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+*.tfplan
+.aws/credentials
+
+# --- Testing ---
+coverage/
+.coverage
+htmlcov/
+.nyc_output/
+junit.xml
+test-results/
+
+# --- Misc ---
+*.bak
+*.orig
+*.tmp
+.cache/
