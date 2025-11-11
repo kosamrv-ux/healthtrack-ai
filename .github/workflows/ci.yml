@@ -1,0 +1,358 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ELIXIR_VERSION: "1.16.2"
+  OTP_VERSION: "26.2"
+  NODE_VERSION: "20"
+  PYTHON_VERSION: "3.11"
+  MIX_ENV: test
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Backend: Elixir/Phoenix
+  # ---------------------------------------------------------------------------
+  backend-lint:
+    name: Backend — Lint & Format
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+          otp-version: ${{ env.OTP_VERSION }}
+
+      - name: Restore mix cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            backend/deps
+            backend/_build
+          key: mix-${{ runner.os }}-${{ env.OTP_VERSION }}-${{ env.ELIXIR_VERSION }}-${{ hashFiles('backend/mix.lock') }}
+          restore-keys: |
+            mix-${{ runner.os }}-${{ env.OTP_VERSION }}-${{ env.ELIXIR_VERSION }}-
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Check formatting
+        run: mix format --check-formatted
+
+      - name: Run Credo (static analysis)
+        run: mix credo --strict
+
+      - name: Check for unused dependencies
+        run: mix deps.unlock --check-unused
+
+  backend-test:
+    name: Backend — Tests
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:15.5-alpine
+        env:
+          POSTGRES_USER: healthtrack_test
+          POSTGRES_PASSWORD: healthtrack_test
+          POSTGRES_DB: healthtrack_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: "ecto://healthtrack_test:healthtrack_test@localhost:5432/healthtrack_test"
+      REDIS_URL: "redis://localhost:6379"
+      SECRET_KEY_BASE: "ci_test_secret_key_base_minimum_64_chars_long_not_used_in_production_at_all"
+      GUARDIAN_SECRET_KEY: "ci_guardian_secret_key_for_testing_only"
+      ENCRYPTION_KEY: "Y3lNdGVzdGVuY3J5cHRpb25rZXkzMg=="
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+          otp-version: ${{ env.OTP_VERSION }}
+
+      - name: Restore mix cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            backend/deps
+            backend/_build
+          key: mix-${{ runner.os }}-${{ env.OTP_VERSION }}-${{ env.ELIXIR_VERSION }}-${{ hashFiles('backend/mix.lock') }}
+          restore-keys: |
+            mix-${{ runner.os }}-${{ env.OTP_VERSION }}-${{ env.ELIXIR_VERSION }}-
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Compile
+        run: mix compile --warnings-as-errors
+
+      - name: Run database migrations
+        run: mix ecto.create && mix ecto.migrate
+
+      - name: Run tests
+        run: mix test --color --cover
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-coverage
+          path: backend/cover/
+          retention-days: 7
+
+  backend-security:
+    name: Backend — Security Audit
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+          otp-version: ${{ env.OTP_VERSION }}
+
+      - name: Restore mix cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            backend/deps
+            backend/_build
+          key: mix-${{ runner.os }}-${{ env.OTP_VERSION }}-${{ env.ELIXIR_VERSION }}-${{ hashFiles('backend/mix.lock') }}
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Run mix audit (dependency vulnerabilities)
+        run: mix deps.audit
+
+      - name: Run Sobelow (security static analysis)
+        run: mix sobelow --config
+
+  # ---------------------------------------------------------------------------
+  # Frontend: React + TypeScript
+  # ---------------------------------------------------------------------------
+  frontend-lint:
+    name: Frontend — Lint & Types
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript type check
+        run: npm run typecheck
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Prettier format check
+        run: npm run format:check
+
+  frontend-test:
+    name: Frontend — Tests
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests with coverage
+        run: npm run test -- --run --coverage
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontend-coverage
+          path: frontend/coverage/
+          retention-days: 7
+
+  frontend-build:
+    name: Frontend — Production Build
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: frontend
+    needs: [frontend-lint, frontend-test]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build production bundle
+        env:
+          VITE_API_BASE_URL: "https://api.healthtrack.example.com/api/v1"
+          VITE_WS_URL: "wss://api.healthtrack.example.com/socket"
+          VITE_APP_VERSION: ${{ github.sha }}
+        run: npm run build
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist/
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # AI Service: Python/FastAPI
+  # ---------------------------------------------------------------------------
+  ai-service-lint:
+    name: AI Service — Lint & Types
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: ai-service
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+          cache-dependency-path: ai-service/requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run ruff (linting + format check)
+        run: ruff check app/ tests/ && ruff format --check app/ tests/
+
+      - name: Run mypy (type checking)
+        run: mypy app/ --ignore-missing-imports
+
+  ai-service-test:
+    name: AI Service — Tests
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: ai-service
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+          cache-dependency-path: ai-service/requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run pytest
+        env:
+          ENVIRONMENT: test
+          REDIS_URL: ""  # No Redis in test env — tests use mocks
+        run: pytest tests/ -v --cov=app --cov-report=xml --cov-report=term-missing
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ai-coverage
+          path: ai-service/coverage.xml
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Gate: All checks must pass before merge
+  # ---------------------------------------------------------------------------
+  ci-gate:
+    name: CI Gate
+    runs-on: ubuntu-22.04
+    needs:
+      - backend-lint
+      - backend-test
+      - backend-security
+      - frontend-lint
+      - frontend-test
+      - frontend-build
+      - ai-service-lint
+      - ai-service-test
+    if: always()
+    steps:
+      - name: Check all jobs passed
+        run: |
+          if [[ "${{ contains(needs.*.result, 'failure') }}" == "true" ]] || \
+             [[ "${{ contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
+            echo "One or more CI jobs failed or were cancelled."
+            exit 1
+          fi
+          echo "All CI checks passed."
