@@ -1,0 +1,101 @@
+/* VitalTile.module.css */
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  min-width: 130px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  position: relative;
+}
+
+/* Severity variants */
+.tile--normal {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.tile--warning {
+  border-color: #fde68a;
+  background: #fffbeb;
+}
+
+.tile--critical {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  animation: pulse-critical 2s ease-in-out infinite;
+}
+
+.tile--unknown {
+  border-color: #e2e8f0;
+  background: #f8fafc;
+}
+
+@keyframes pulse-critical {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.3); }
+  50%       { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+}
+
+.label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #64748b;
+}
+
+.valueRow {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.value {
+  font-size: 28px;
+  font-weight: 700;
+  color: #1e293b;
+  line-height: 1;
+}
+
+.unit {
+  font-size: 13px;
+  color: #64748b;
+}
+
+.noData {
+  font-size: 24px;
+  color: #94a3b8;
+}
+
+.timestamp {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--severity-bg, #e2e8f0);
+  color: var(--severity-text, #475569);
+}
+
+.tile--warning .badge {
+  --severity-bg: #fef3c7;
+  --severity-text: #92400e;
+}
+
+.tile--critical .badge {
+  --severity-bg: #fee2e2;
+  --severity-text: #991b1b;
+}
