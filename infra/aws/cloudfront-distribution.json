@@ -1,0 +1,75 @@
+{
+  "_comment": "CloudFront distribution configuration for the HealthTrack AI React frontend.",
+  "_note": "Deploy with: aws cloudformation deploy --template-file infra/aws/cloudfront-cfn.yml --stack-name healthtrack-frontend",
+
+  "DistributionConfig": {
+    "Comment": "HealthTrack AI Frontend CDN",
+    "Enabled": true,
+    "HttpVersion": "http2and3",
+    "IPV6Enabled": true,
+    "PriceClass": "PriceClass_100",
+    "DefaultRootObject": "index.html",
+
+    "Origins": [
+      {
+        "Id": "S3-healthtrack-frontend",
+        "DomainName": "healthtrack-frontend-ACCOUNT_ID.s3.us-east-1.amazonaws.com",
+        "S3OriginConfig": {
+          "OriginAccessIdentity": "origin-access-identity/cloudfront/XXXXXXXXXXXX"
+        }
+      }
+    ],
+
+    "DefaultCacheBehavior": {
+      "TargetOriginId": "S3-healthtrack-frontend",
+      "ViewerProtocolPolicy": "redirect-to-https",
+      "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+      "Compress": true,
+      "FunctionAssociations": [
+        {
+          "FunctionARN": "arn:aws:cloudfront::ACCOUNT_ID:function/healthtrack-spa-rewrite",
+          "EventType": "viewer-request"
+        }
+      ]
+    },
+
+    "CacheBehaviors": [
+      {
+        "PathPattern": "/assets/*",
+        "TargetOriginId": "S3-healthtrack-frontend",
+        "ViewerProtocolPolicy": "redirect-to-https",
+        "CachePolicyId": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
+        "Compress": true
+      }
+    ],
+
+    "CustomErrorResponses": [
+      {
+        "ErrorCode": 403,
+        "ResponseCode": 200,
+        "ResponsePagePath": "/index.html",
+        "ErrorCachingMinTTL": 0
+      },
+      {
+        "ErrorCode": 404,
+        "ResponseCode": 200,
+        "ResponsePagePath": "/index.html",
+        "ErrorCachingMinTTL": 0
+      }
+    ],
+
+    "ViewerCertificate": {
+      "AcmCertificateArn": "arn:aws:acm:us-east-1:ACCOUNT_ID:certificate/CERTIFICATE_ID",
+      "SslSupportMethod": "sni-only",
+      "MinimumProtocolVersion": "TLSv1.2_2021"
+    },
+
+    "Aliases": ["app.healthtrack.example.com"],
+
+    "Logging": {
+      "Enabled": true,
+      "Bucket": "healthtrack-logs-ACCOUNT_ID.s3.amazonaws.com",
+      "Prefix": "cloudfront/frontend/"
+    }
+  }
+}
