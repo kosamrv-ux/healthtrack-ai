@@ -10,6 +10,7 @@ defmodule Healthtrack.Vitals do
   alias Healthtrack.Repo
   alias Healthtrack.Vitals.VitalsReading
   alias Healthtrack.Workers.AlertEvaluationWorker
+  alias Healthtrack.Cache.QueryCache
 
   # ---------------------------------------------------------------------------
   # Ingest
@@ -35,6 +36,9 @@ defmodule Healthtrack.Vitals do
              %{reading_id: reading.id, patient_id: patient_id, recorded_at: reading.recorded_at}
              |> AlertEvaluationWorker.new(queue: :alerts)
              |> Oban.insert() do
+        # Invalidate cached latest vitals so the next read reflects the new data
+        QueryCache.invalidate_latest_vitals(patient_id)
+        QueryCache.invalidate_patient_context(patient_id)
         {:ok, reading}
       end
     end)
@@ -103,12 +107,15 @@ defmodule Healthtrack.Vitals do
   Returns a map of %{vital_sign => latest_value}.
   """
   def get_latest_readings(patient_id) do
-    vital_fields = [
-      :heart_rate_bpm, :spo2_pct, :systolic_bp_mmhg, :diastolic_bp_mmhg,
-      :respiratory_rate_rpm, :temperature_celsius, :glucose_mgdl
-    ]
+    QueryCache.get_or_fetch_latest_vitals(patient_id, fn ->
+      do_get_latest_readings(patient_id)
+    end)
+  end
 
-    # Use a lateral join / distinct on approach for efficiency
+  defp do_get_latest_readings(patient_id) do
+    # DISTINCT ON is more efficient than ORDER BY + LIMIT 50 full scan.
+    # We rely on the (patient_id, recorded_at DESC) index added in migration
+    # 20260302_add_vitals_performance_indexes.
     from(v in VitalsReading,
       where: v.patient_id == ^patient_id,
       order_by: [desc: v.recorded_at],
