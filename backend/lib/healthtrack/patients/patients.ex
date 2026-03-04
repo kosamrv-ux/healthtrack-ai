@@ -13,6 +13,7 @@ defmodule Healthtrack.Patients do
   alias Healthtrack.Repo
   alias Healthtrack.Patients.Patient
   alias Healthtrack.Accounts.{Account, DoctorProfile}
+  alias Healthtrack.Cache.QueryCache
 
   # ---------------------------------------------------------------------------
   # Queries
@@ -25,20 +26,40 @@ defmodule Healthtrack.Patients do
   Supports filtering by ward, status, and MRN prefix search.
   Returns paginated results.
   """
-  def list_patients(%Account{role: "admin"}, opts) do
-    base_query()
-    |> apply_filters(opts)
-    |> Repo.paginate(opts[:page] || 1, opts[:per_page] || 25)
+  def list_patients(%Account{role: "admin"} = actor, opts) do
+    filter_params = Map.merge(Map.new(opts), %{role: "admin"})
+
+    QueryCache.get_or_fetch_patient_list(actor.role, filter_params, fn ->
+      result =
+        base_query()
+        |> preload([:primary_doctor])
+        |> apply_filters(opts)
+        |> Repo.paginate(opts[:page] || 1, opts[:per_page] || 25)
+
+      {:ok, result}
+    end)
+    |> unwrap_ok()
   end
 
-  def list_patients(%Account{role: role, id: account_id}, opts)
+  def list_patients(%Account{role: role, id: account_id} = actor, opts)
       when role in ["doctor", "nurse"] do
-    doctor = Healthtrack.Accounts.get_doctor_profile_by_account(account_id)
+    filter_params = Map.merge(Map.new(opts), %{role: role, account_id: account_id})
 
-    base_query()
-    |> where([p], p.primary_doctor_id == ^doctor.id)
-    |> apply_filters(opts)
-    |> Repo.paginate(opts[:page] || 1, opts[:per_page] || 25)
+    QueryCache.get_or_fetch_patient_list(actor.role, filter_params, fn ->
+      doctor = Healthtrack.Accounts.get_doctor_profile_by_account(account_id)
+
+      # Previously caused N+1: primary_doctor loaded per-patient by JSON view.
+      # Now preloaded in a single query via join.
+      result =
+        base_query()
+        |> where([p], p.primary_doctor_id == ^doctor.id)
+        |> preload([:primary_doctor])
+        |> apply_filters(opts)
+        |> Repo.paginate(opts[:page] || 1, opts[:per_page] || 25)
+
+      {:ok, result}
+    end)
+    |> unwrap_ok()
   end
 
   def list_patients(%Account{role: "patient", id: account_id}, _opts) do
@@ -187,6 +208,9 @@ defmodule Healthtrack.Patients do
   # ---------------------------------------------------------------------------
   # Private
   # ---------------------------------------------------------------------------
+
+  defp unwrap_ok({:ok, val}), do: val
+  defp unwrap_ok(other), do: other
 
   defp base_query do
     from(p in Patient,
