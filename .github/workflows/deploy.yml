@@ -1,0 +1,251 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - main          # auto-deploys to staging
+      - production    # auto-deploys to production (requires PR approval)
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        type: choice
+        options: [staging, production]
+      image_tag:
+        description: "ECR image tag to deploy (leave blank to build from HEAD)"
+        required: false
+
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false   # Never cancel an in-progress deploy
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REGISTRY: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com
+  API_REPO: healthtrack-${{ github.ref_name == 'production' && 'production' || 'staging' }}-api
+
+jobs:
+  ########################################################################
+  # Determine environment and image tag
+  ########################################################################
+  context:
+    name: Resolve deployment context
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.ctx.outputs.environment }}
+      image_tag:   ${{ steps.ctx.outputs.image_tag }}
+      tf_workspace: ${{ steps.ctx.outputs.tf_workspace }}
+    steps:
+      - id: ctx
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            ENV="${{ github.event.inputs.environment }}"
+          elif [[ "${{ github.ref_name }}" == "production" ]]; then
+            ENV="production"
+          else
+            ENV="staging"
+          fi
+
+          TAG="${{ github.event.inputs.image_tag }}"
+          if [[ -z "$TAG" ]]; then
+            TAG="${{ github.sha }}"
+          fi
+
+          echo "environment=$ENV"    >> "$GITHUB_OUTPUT"
+          echo "image_tag=$TAG"      >> "$GITHUB_OUTPUT"
+          echo "tf_workspace=$ENV"   >> "$GITHUB_OUTPUT"
+
+  ########################################################################
+  # Build and push Docker image to ECR
+  ########################################################################
+  build:
+    name: Build API image
+    needs: context
+    runs-on: ubuntu-latest
+    # Skip build if a specific image_tag was provided via workflow_dispatch
+    if: ${{ github.event.inputs.image_tag == '' }}
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      image_uri: ${{ steps.push.outputs.image_uri }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: true
+          tags: |
+            ${{ env.ECR_REGISTRY }}/${{ env.API_REPO }}:${{ needs.context.outputs.image_tag }}
+            ${{ env.ECR_REGISTRY }}/${{ env.API_REPO }}:latest
+          cache-from: type=registry,ref=${{ env.ECR_REGISTRY }}/${{ env.API_REPO }}:buildcache
+          cache-to: type=registry,ref=${{ env.ECR_REGISTRY }}/${{ env.API_REPO }}:buildcache,mode=max
+          build-args: |
+            MIX_ENV=prod
+            APP_VERSION=${{ needs.context.outputs.image_tag }}
+
+      - run: echo "image_uri=${{ env.ECR_REGISTRY }}/${{ env.API_REPO }}:${{ needs.context.outputs.image_tag }}" >> "$GITHUB_OUTPUT"
+
+  ########################################################################
+  # Run DB migrations (before ECS service update)
+  ########################################################################
+  migrate:
+    name: Run DB migrations
+    needs: [context, build]
+    if: ${{ always() && needs.context.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: ${{ needs.context.outputs.environment }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Run Ecto migrations via ECS one-off task
+        run: |
+          CLUSTER="healthtrack-${{ needs.context.outputs.environment }}-cluster"
+          TASK_DEF="healthtrack-${{ needs.context.outputs.environment }}-api"
+
+          TASK_ARN=$(aws ecs run-task \
+            --cluster "$CLUSTER" \
+            --task-definition "$TASK_DEF" \
+            --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[${{ secrets.PRIVATE_SUBNET_IDS }}],securityGroups=[${{ secrets.ECS_SG_ID }}],assignPublicIp=DISABLED}" \
+            --overrides '{"containerOverrides":[{"name":"api","command":["/app/bin/healthtrack","eval","Healthtrack.Release.migrate()"]}]}' \
+            --query 'tasks[0].taskArn' \
+            --output text)
+
+          echo "Migration task ARN: $TASK_ARN"
+
+          aws ecs wait tasks-stopped \
+            --cluster "$CLUSTER" \
+            --tasks "$TASK_ARN"
+
+          EXIT_CODE=$(aws ecs describe-tasks \
+            --cluster "$CLUSTER" \
+            --tasks "$TASK_ARN" \
+            --query 'tasks[0].containers[0].exitCode' \
+            --output text)
+
+          if [[ "$EXIT_CODE" != "0" ]]; then
+            echo "::error::Migration task exited with code $EXIT_CODE"
+            exit 1
+          fi
+
+  ########################################################################
+  # Update ECS service (rolling deployment)
+  ########################################################################
+  deploy:
+    name: Deploy to ${{ needs.context.outputs.environment }}
+    needs: [context, build, migrate]
+    if: ${{ always() && needs.migrate.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: ${{ needs.context.outputs.environment }}
+    permissions:
+      id-token: write
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Update ECS service with new image
+        run: |
+          IMAGE_TAG="${{ needs.context.outputs.image_tag }}"
+          ENV="${{ needs.context.outputs.environment }}"
+          CLUSTER="healthtrack-${ENV}-cluster"
+          SERVICE="healthtrack-${ENV}-api"
+
+          # Fetch current task definition
+          TASK_DEF_ARN=$(aws ecs describe-services \
+            --cluster "$CLUSTER" \
+            --services "$SERVICE" \
+            --query 'services[0].taskDefinition' \
+            --output text)
+
+          # Register new task definition with updated image
+          NEW_TASK_DEF=$(aws ecs describe-task-definition \
+            --task-definition "$TASK_DEF_ARN" \
+            --query 'taskDefinition' | \
+            jq --arg IMAGE "${{ env.ECR_REGISTRY }}/${{ env.API_REPO }}:${IMAGE_TAG}" \
+              '.containerDefinitions[0].image = $IMAGE |
+               del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
+                   .placementConstraints, .compatibilities, .registeredAt, .registeredBy)')
+
+          NEW_ARN=$(echo "$NEW_TASK_DEF" | \
+            aws ecs register-task-definition \
+              --cli-input-json file:///dev/stdin \
+              --query 'taskDefinition.taskDefinitionArn' \
+              --output text)
+
+          echo "New task definition: $NEW_ARN"
+
+          # Update service
+          aws ecs update-service \
+            --cluster "$CLUSTER" \
+            --service "$SERVICE" \
+            --task-definition "$NEW_ARN" \
+            --force-new-deployment
+
+      - name: Wait for deployment to stabilise
+        run: |
+          aws ecs wait services-stable \
+            --cluster "healthtrack-${{ needs.context.outputs.environment }}-cluster" \
+            --services "healthtrack-${{ needs.context.outputs.environment }}-api"
+
+      - name: Notify Slack on success
+        if: success()
+        uses: slackapi/slack-github-action@v1
+        with:
+          payload: |
+            {
+              "text": ":rocket: Deployed `${{ needs.context.outputs.image_tag }}` to *${{ needs.context.outputs.environment }}* successfully.",
+              "blocks": [
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": ":rocket: *healthtrack-ai deployed* to `${{ needs.context.outputs.environment }}`\nImage: `${{ needs.context.outputs.image_tag }}`\nTriggered by: ${{ github.actor }}"
+                  }
+                }
+              ]
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_DEPLOY_WEBHOOK }}
+          SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK
+
+      - name: Notify Slack on failure
+        if: failure()
+        uses: slackapi/slack-github-action@v1
+        with:
+          payload: |
+            {
+              "text": ":red_circle: Deployment of `${{ needs.context.outputs.image_tag }}` to *${{ needs.context.outputs.environment }}* FAILED. ECS circuit breaker may have rolled back. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View run>"
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_DEPLOY_WEBHOOK }}
+          SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK
