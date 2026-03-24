@@ -12,6 +12,11 @@ defmodule HealthtrackWeb.Router do
     plug :put_resp_content_type, "application/json"
     plug Plug.RequestId
     plug HealthtrackWeb.Plugs.RequestLogger
+    plug HealthtrackWeb.Plugs.SecurityHeaders
+    plug HealthtrackWeb.Plugs.CORS
+    plug HealthtrackWeb.Plugs.InputValidation
+    plug HealthtrackWeb.Plugs.PreventMassAssignment
+    plug HealthtrackWeb.Plugs.RateLimit, :api_global_ip
   end
 
   pipeline :authenticated do
@@ -37,7 +42,10 @@ defmodule HealthtrackWeb.Router do
 
     scope "/v1" do
       scope "/auth" do
-        pipe_through [RateLimit.login_limiter()]
+        pipe_through [
+          {RateLimit, :login_ip},
+          {RateLimit, :login_user}
+        ]
         post "/login", AuthController, :login
         post "/refresh", AuthController, :refresh
       end
@@ -86,9 +94,12 @@ defmodule HealthtrackWeb.Router do
     delete "/alert-rules/:id", AlertRuleController, :deactivate
     post "/alerts/:id/acknowledge", AlertController, :acknowledge
 
-    # AI service proxy
-    get "/ai/triage/:patient_id", AiController, :triage
-    post "/ai/chat", AiController, :chat
+    # AI service proxy — additional rate limit (expensive calls)
+    scope "/ai" do
+      pipe_through [{RateLimit, :ai_triage_user}]
+      get "/triage/:patient_id", AiController, :triage
+      post "/chat", AiController, :chat
+    end
 
     # Admin-only
     scope "/admin" do
@@ -104,7 +115,7 @@ defmodule HealthtrackWeb.Router do
   # ---------------------------------------------------------------------------
 
   scope "/api/v1", HealthtrackWeb do
-    pipe_through [:api, HealthtrackWeb.Plugs.WearableAuth]
+    pipe_through [:api, HealthtrackWeb.Plugs.WearableAuth, {RateLimit, :wearable_ingest}]
 
     post "/wearables/:device_id/readings", WearableController, :ingest
   end
