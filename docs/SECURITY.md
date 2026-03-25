@@ -57,8 +57,79 @@ Frontend dependencies are scanned with `npm audit --audit-level=high` in CI.
 - The `.env` file is listed in `.gitignore` and an `.env.example` with placeholder values is provided instead.
 - AWS deployment uses IAM task roles with least-privilege policies; no long-lived AWS keys in environment variables.
 
-### Known Limitations (MVP)
+### Rate Limiting (March 2026)
 
-- **AI service authentication**: The Python AI microservice trusts internal Docker network routing only; in production it must be placed inside a private subnet with no public ingress. mTLS between backend and AI service is planned for v1.1.
-- **Rate limiting**: Currently enforced per-IP via `hammer`. In production this should be supplemented with WAF rules at the CloudFront/ALB layer.
-- **Audit log retention**: Currently stored in the same PostgreSQL instance. A production deployment should ship audit logs to an immutable log sink (e.g., CloudWatch Logs with a retention policy).
+Rate limiting is enforced at the Phoenix plug layer using Hammer with a Redis
+backend. All ECS tasks share the same Redis cluster, so limits are global
+(not per-instance).
+
+| Tier                   | Key        | Limit        | Window  |
+|------------------------|------------|--------------|---------|
+| Login (IP)             | IP         | 10 req       | 60 s    |
+| Login (username)       | SHA-256(u) | 5 req        | 300 s   |
+| Global API             | IP         | 300 req      | 60 s    |
+| Per authenticated user | account_id | 120 req      | 60 s    |
+| Wearable ingest        | device_id  | 60 req       | 60 s    |
+| AI triage (user)       | account_id | 10 req       | 60 s    |
+| Wearable webhook       | IP         | 200 req      | 60 s    |
+
+In production these limits are supplemented by WAF rules at the CloudFront
+and ALB layers to block volumetric attacks before they reach the application.
+
+### Security Headers
+
+All API responses include:
+
+- `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`
+- `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; form-action 'none'`
+- `X-Content-Type-Options: nosniff`
+- `X-Frame-Options: DENY`
+- `Referrer-Policy: strict-origin-when-cross-origin`
+- `Cache-Control: no-store, no-cache, must-revalidate` (prevents PHI proxy caching)
+- `Server` and `X-Powered-By` headers are removed.
+
+### Input Validation
+
+The `InputValidation` plug rejects requests with:
+- Wrong `Content-Type` on mutation verbs (415)
+- Request body > 1 MB / > 5 MB for wearable batch (413)
+- Path traversal sequences `../` in the URL (400)
+- Null bytes (`\x00`) in query parameters (400)
+- SQL keyword injection patterns in query parameters (400)
+
+UUID path parameters are validated against a strict regex in controllers
+via `InputValidation.sanitize_uuid/1`. All string inputs are NFC-normalised.
+
+### Mass Assignment Protection
+
+The `PreventMassAssignment` plug strips 13 privileged fields from all request
+bodies before controllers run: `role`, `is_active`, `failed_login_attempts`,
+`locked_until`, `password_hash`, `mfa_secret`, `inserted_at`, `updated_at`,
+`deleted_at`, `account_id`, `primary_doctor_id`, `confirmed_at`. Attempted
+injection is logged as a warning.
+
+### Secrets Management
+
+See `.env.example` for the full secrets rotation schedule. In production all
+secrets are stored in AWS Secrets Manager and injected into ECS tasks at
+runtime. No secrets are stored in environment files, Docker images, or git
+history.
+
+### Audit Logging
+
+All PHI access and sensitive write operations are logged to `audit_logs`
+(append-only, PostgreSQL NO UPDATE/DELETE rules). Audit log entries include:
+event type, actor ID + role, patient ID, resource type/ID, IP address, user
+agent, outcome (success/failure/error), and arbitrary JSON metadata.
+
+Audit records are retained for a minimum of 6 years per HIPAA
+§ 164.316(b)(2)(i). In production, audit logs are additionally streamed to
+CloudWatch Logs with a 2555-day (7-year) retention policy for immutability.
+
+### Known Limitations
+
+- **AI service authentication**: mTLS between backend and AI service is
+  planned for v1.2. Currently relies on VPC private subnet isolation.
+- **Audit log immutability**: PostgreSQL rules enforce no-update/delete at the
+  ORM level. For stronger immutability, a production deployment should also
+  stream to an S3 bucket with Object Lock (WORM mode).
