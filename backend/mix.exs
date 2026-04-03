@@ -4,7 +4,7 @@ defmodule Healthtrack.MixProject do
   def project do
     [
       app: :healthtrack,
-      version: "0.1.0",
+      version: "0.2.0",
       elixir: "~> 1.16",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
@@ -37,10 +37,12 @@ defmodule Healthtrack.MixProject do
 
   defp deps do
     [
-      # Phoenix
-      {:phoenix, "~> 1.7.14"},
+      # Phoenix — 1.7.18: security fix for LiveView XSS (not applicable to
+      # our JSON API, bumped to stay current with patch stream)
+      {:phoenix, "~> 1.7.18"},
       {:phoenix_ecto, "~> 4.6"},
-      {:ecto_sql, "~> 3.12"},
+      # ecto_sql 3.12.1: fix for CONCURRENT index migration rollback in down/0
+      {:ecto_sql, "~> 3.12.1"},
       {:postgrex, "~> 0.19"},
       {:phoenix_live_dashboard, "~> 0.8"},
       {:telemetry_metrics, "~> 1.0"},
@@ -50,22 +52,27 @@ defmodule Healthtrack.MixProject do
       {:bandit, "~> 1.5"},
 
       # Authentication
-      {:guardian, "~> 2.3"},
+      # guardian 2.3.2: fix token verify edge case with exp claim rounding
+      {:guardian, "~> 2.3.2"},
       {:bcrypt_elixir, "~> 3.1"},
       {:comeonin, "~> 5.4"},
 
       # Background jobs
-      {:oban, "~> 2.17"},
+      # oban 2.18.3: adds insert_all/2, fixes Lifeline crash on node network split
+      {:oban, "~> 2.18.3"},
 
       # Redis
-      {:redix, "~> 1.5"},
+      # redix 1.5.2: TLS reconnect stability under ElastiCache AUTH ROTATE
+      {:redix, "~> 1.5.2"},
       {:phoenix_pubsub_redis, "~> 3.0"},
 
       # HTTP client (for AI service calls)
-      {:req, "~> 0.5"},
+      # req 0.5.6: retry options, better error messages, connect_options
+      {:req, "~> 0.5.6"},
 
       # Rate limiting
-      {:hammer, "~> 7.0"},
+      # hammer 7.0.1: fix Redis backend race condition on counter initialisation
+      {:hammer, "~> 7.0.1"},
       {:hammer_backend_redis, "~> 7.0"},
 
       # PHI field-level encryption
@@ -79,14 +86,16 @@ defmodule Healthtrack.MixProject do
       {:cors_plug, "~> 3.0"},
 
       # Telemetry / observability
-      {:opentelemetry, "~> 1.4"},
-      {:opentelemetry_api, "~> 1.4"},
+      # opentelemetry 1.5.0: improved batch export, configurable sampling
+      {:opentelemetry, "~> 1.5.0"},
+      {:opentelemetry_api, "~> 1.5.0"},
       {:opentelemetry_phoenix, "~> 2.0"},
       {:opentelemetry_ecto, "~> 1.2"},
 
       # Dev / test only
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
-      {:sobelow, "~> 0.13", only: [:dev, :test], runtime: false},
+      # sobelow 0.13.1: new checks for header injection and unsafe atom conversion
+      {:sobelow, "~> 0.13.1", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:excoveralls, "~> 0.18", only: :test, runtime: false},
       {:mix_test_watch, "~> 1.2", only: [:dev, :test], runtime: false},
