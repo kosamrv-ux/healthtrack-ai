@@ -1,0 +1,106 @@
+{
+  "family": "healthtrack-production-api",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "1024",
+  "memory": "2048",
+  "executionRoleArn": "arn:aws:iam::ACCOUNT_ID:role/healthtrack-production-ecs-execution",
+  "taskRoleArn": "arn:aws:iam::ACCOUNT_ID:role/healthtrack-production-ecs-task",
+  "containerDefinitions": [
+    {
+      "name": "api",
+      "image": "ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/healthtrack-production-api:IMAGE_TAG",
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 4000,
+          "protocol": "tcp"
+        }
+      ],
+      "environment": [
+        { "name": "PHX_HOST",          "value": "api.healthtrack.ai" },
+        { "name": "PORT",              "value": "4000" },
+        { "name": "MIX_ENV",           "value": "prod" },
+        { "name": "RELEASE_COOKIE",    "value": "disabled" },
+        { "name": "POOL_SIZE",         "value": "10" },
+        { "name": "REDIS_POOL_SIZE",   "value": "5" },
+        { "name": "LOG_LEVEL",         "value": "info" },
+        {
+          "name": "AI_SERVICE_URL",
+          "value": "http://healthtrack-production-ai.internal:8000"
+        },
+        {
+          "name": "OBAN_QUEUES",
+          "value": "alerts:20,notifications:10,ingest:30,default:5,scheduled:3,dead_letter:2"
+        },
+        {
+          "name": "CORS_ALLOWED_ORIGINS",
+          "value": "https://app.healthtrack.ai"
+        }
+      ],
+      "secrets": [
+        {
+          "name": "DATABASE_URL",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:healthtrack/db/credentials:url::"
+        },
+        {
+          "name": "REDIS_URL",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:healthtrack/redis/auth_token"
+        },
+        {
+          "name": "SECRET_KEY_BASE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:healthtrack/secret_key_base"
+        },
+        {
+          "name": "GUARDIAN_SECRET_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:healthtrack/guardian_secret_key"
+        },
+        {
+          "name": "ENCRYPTION_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:healthtrack/encryption_key"
+        },
+        {
+          "name": "WEARABLE_WEBHOOK_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:healthtrack/wearable_webhook_secret"
+        },
+        {
+          "name": "PAGERDUTY_INTEGRATION_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:healthtrack/pagerduty_integration_key"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/healthtrack-production/api",
+          "awslogs-region": "us-east-1",
+          "awslogs-stream-prefix": "api",
+          "awslogs-create-group": "false"
+        }
+      },
+      "healthCheck": {
+        "command": [
+          "CMD-SHELL",
+          "curl -fsS http://localhost:4000/api/health || exit 1"
+        ],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 60
+      },
+      "linuxParameters": {
+        "capabilities": {
+          "drop": ["ALL"]
+        },
+        "readonlyRootFilesystem": false,
+        "initProcessEnabled": true
+      },
+      "readonlyRootFilesystem": false,
+      "user": "1000:1000"
+    }
+  ],
+  "tags": [
+    { "key": "Project",     "value": "healthtrack-ai" },
+    { "key": "Environment", "value": "production" },
+    { "key": "ManagedBy",   "value": "terraform" }
+  ]
+}
