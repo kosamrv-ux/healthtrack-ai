@@ -7,6 +7,7 @@ defmodule HealthtrackWeb.AuthController do
   use HealthtrackWeb, :controller
 
   alias Healthtrack.Accounts
+  alias Healthtrack.Audit
   require Logger
 
   action_fallback HealthtrackWeb.FallbackController
@@ -28,6 +29,15 @@ defmodule HealthtrackWeb.AuthController do
         ip: get_peer_ip(conn)
       )
 
+      Audit.log(Audit.from_conn(conn, %{
+        event_type: "auth.login.success",
+        actor_id: account.id,
+        actor_role: account.role,
+        resource_type: "Account",
+        resource_id: account.id,
+        outcome: "success"
+      }))
+
       conn
       |> put_status(:ok)
       |> json(%{
@@ -41,16 +51,34 @@ defmodule HealthtrackWeb.AuthController do
     else
       {:error, :not_found} ->
         # Return same error as invalid_password to avoid user enumeration
+        Audit.log(Audit.from_conn(conn, %{
+          event_type: "auth.login.failed",
+          metadata: %{reason: "user_not_found"},
+          outcome: "failure"
+        }))
+
         conn
         |> put_status(:unauthorized)
         |> json(%{errors: [%{code: "INVALID_CREDENTIALS", message: "Invalid email or password"}]})
 
       {:error, :invalid_password} ->
+        Audit.log(Audit.from_conn(conn, %{
+          event_type: "auth.login.failed",
+          metadata: %{reason: "invalid_password"},
+          outcome: "failure"
+        }))
+
         conn
         |> put_status(:unauthorized)
         |> json(%{errors: [%{code: "INVALID_CREDENTIALS", message: "Invalid email or password"}]})
 
       {:error, :account_locked} ->
+        Audit.log(Audit.from_conn(conn, %{
+          event_type: "auth.login.locked",
+          metadata: %{reason: "account_locked"},
+          outcome: "failure"
+        }))
+
         conn
         |> put_status(:too_many_requests)
         |> json(%{errors: [%{code: "ACCOUNT_LOCKED", message: "Account temporarily locked due to failed login attempts. Try again in 30 minutes."}]})
