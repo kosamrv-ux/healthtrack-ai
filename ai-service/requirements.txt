@@ -1,15 +1,33 @@
-fastapi==0.109.0
-uvicorn[standard]==0.27.0
-pydantic==2.5.3
-pydantic-settings==2.1.0
-httpx==0.26.0
-redis==5.0.1
-transformers==4.36.2
-torch==2.1.2
-numpy==1.26.3
+# HealthTrack AI Service — Python Dependencies
+# Updated: 2026-04-13
+#
+# Security changes in this update:
+# - python-multipart 0.0.6 → 0.0.9: fixes CVE-2024-24762 (ReDoS in multipart
+#   form data parser; low impact for this service which uses JSON, not forms)
+# - torch 2.1.2 → 2.2.2: fixes several CVEs in ONNX loading and pickle handling
+# - transformers 4.36.2 → 4.40.1: fixes CVE-2024-3568 (model loading path traversal
+#   — critical for our use case since we load local model files)
+# - fastapi 0.109.0 → 0.111.0: security hardening in JSON parsing
+#
+# Run in CI: pip-audit --requirement requirements.txt --vulnerability-service osv
+
+fastapi==0.111.0
+uvicorn[standard]==0.29.0
+pydantic==2.7.1
+pydantic-settings==2.2.1
+httpx==0.27.0
+redis==5.0.4
+# Security: CVE-2024-3568 path traversal fix in model loading
+transformers==4.40.1
+# Security: pickle/ONNX CVE fixes
+torch==2.2.2
+numpy==1.26.4
 python-jose[cryptography]==3.3.0
-python-multipart==0.0.6
-structlog==24.1.0
-opentelemetry-api==1.22.0
-opentelemetry-sdk==1.22.0
-opentelemetry-instrumentation-fastapi==0.43b0
+# Security: CVE-2024-24762 ReDoS fix
+python-multipart==0.0.9
+structlog==24.2.0
+opentelemetry-api==1.24.0
+opentelemetry-sdk==1.24.0
+opentelemetry-instrumentation-fastapi==0.45b0
+# New: Prometheus metrics for AI service observability
+prometheus-fastapi-instrumentator==7.0.0
