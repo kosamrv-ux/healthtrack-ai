@@ -1,0 +1,91 @@
+{
+  "_comment": "CloudFront Response Headers Policy for HealthTrack AI frontend.",
+  "_note": "Attach this policy to the CloudFront distribution's DefaultCacheBehavior via ResponseHeadersPolicyId.",
+  "_create": "aws cloudfront create-response-headers-policy --response-headers-policy-config file://cloudfront-response-headers.json",
+
+  "ResponseHeadersPolicyConfig": {
+    "Name": "healthtrack-security-headers",
+    "Comment": "Security headers for HealthTrack AI React SPA",
+
+    "SecurityHeadersConfig": {
+      "StrictTransportSecurity": {
+        "Override": true,
+        "IncludeSubdomains": true,
+        "Preload": true,
+        "AccessControlMaxAgeSec": 63072000
+      },
+
+      "ContentTypeOptions": {
+        "Override": true
+      },
+
+      "FrameOptions": {
+        "Override": true,
+        "FrameOption": "DENY"
+      },
+
+      "XSSProtection": {
+        "Override": true,
+        "Protection": false,
+        "ModeBlock": false
+      },
+
+      "ReferrerPolicy": {
+        "Override": true,
+        "ReferrerPolicy": "strict-origin-when-cross-origin"
+      },
+
+      "ContentSecurityPolicy": {
+        "Override": true,
+        "ContentSecurityPolicy": "default-src 'self'; script-src 'self' 'nonce-VITE_CSP_NONCE'; style-src 'self' 'nonce-VITE_CSP_NONCE'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.healthtrack.ai wss://api.healthtrack.ai; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests"
+      }
+    },
+
+    "CustomHeadersConfig": {
+      "Quantity": 3,
+      "Items": [
+        {
+          "Header": "Permissions-Policy",
+          "Value": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), accelerometer=(), gyroscope=()",
+          "Override": true
+        },
+        {
+          "Header": "Cache-Control",
+          "Value": "no-store, no-cache, must-revalidate",
+          "Override": false
+        },
+        {
+          "Header": "X-Content-Type-Options",
+          "Value": "nosniff",
+          "Override": true
+        }
+      ]
+    },
+
+    "RemoveHeadersConfig": {
+      "Quantity": 2,
+      "Items": [
+        { "Header": "X-Powered-By" },
+        { "Header": "Server" }
+      ]
+    },
+
+    "CorsConfig": {
+      "AccessControlAllowCredentials": false,
+      "AccessControlAllowHeaders": {
+        "Quantity": 1,
+        "Items": ["Authorization", "Content-Type", "X-Request-ID"]
+      },
+      "AccessControlAllowMethods": {
+        "Quantity": 2,
+        "Items": ["GET", "HEAD"]
+      },
+      "AccessControlAllowOrigins": {
+        "Quantity": 1,
+        "Items": ["https://app.healthtrack.ai"]
+      },
+      "AccessControlMaxAgeSec": 3600,
+      "OriginOverride": false
+    }
+  }
+}
