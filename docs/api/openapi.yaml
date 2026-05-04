@@ -1,0 +1,976 @@
+openapi: 3.0.3
+
+info:
+  title: HealthTrack AI API
+  description: |
+    HIPAA-compliant patient monitoring SaaS API.
+
+    ## Authentication
+    All endpoints (except `/auth/login` and `/auth/sso/*`) require a Bearer JWT
+    obtained from `POST /api/v1/auth/login`, or an API key in the
+    `X-API-Key: htk_live_...` header.
+
+    ## API Versions
+    - **v1**: Original endpoints. Stable, maintained until 2027-05-01.
+    - **v2**: New endpoints with normalized envelopes and richer filtering.
+      Prefer v2 for new integrations.
+
+    ## Rate Limits
+    - Anonymous: 10 req/min
+    - Authenticated JWT: 300 req/min
+    - API keys: 600 req/min (enterprise plan)
+
+    ## HIPAA Notice
+    All API responses may contain Protected Health Information (PHI).
+    Ensure your integration complies with your organization's BAA obligations.
+
+  version: "2.0.0"
+  contact:
+    name: HealthTrack AI Support
+    email: api-support@healthtrack-ai.com
+    url: https://docs.healthtrack-ai.com
+  license:
+    name: Proprietary
+
+servers:
+  - url: https://api.healthtrack-ai.com
+    description: Production
+  - url: https://staging-api.healthtrack-ai.com
+    description: Staging
+  - url: http://localhost:4000
+    description: Local development
+
+security:
+  - bearerAuth: []
+  - apiKeyAuth: []
+
+tags:
+  - name: Auth
+    description: Authentication and session management
+  - name: Patients (v1)
+    description: Patient CRUD — v1 envelope
+  - name: Patients (v2)
+    description: Patient CRUD — v2 normalized envelope with richer filtering
+  - name: Vitals
+    description: Vitals recording and history
+  - name: Medications
+    description: Medication schedules and adherence
+  - name: Alerts
+    description: Clinical alert management
+  - name: AI Assistant
+    description: Health AI conversation endpoint
+  - name: Organization
+    description: Multi-tenant organization management
+  - name: API Keys
+    description: Programmatic access key management
+  - name: Webhooks
+    description: Outbound event delivery configuration
+  - name: Audit Logs
+    description: HIPAA audit trail (enterprise)
+
+paths:
+  # ---------------------------------------------------------------------------
+  # Auth
+  # ---------------------------------------------------------------------------
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate with email + password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+      responses:
+        "200":
+          description: JWT pair issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "429":
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Refresh access token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        "200":
+          description: New token pair
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/auth/sso/init:
+    get:
+      tags: [Auth]
+      summary: Initiate SSO login for a domain
+      security: []
+      parameters:
+        - name: domain
+          in: query
+          required: true
+          schema:
+            type: string
+            example: acmecorp.com
+      responses:
+        "200":
+          description: SSO redirect URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      provider:
+                        type: string
+                        enum: [okta, google_workspace, azure_ad, onelogin]
+                      redirect_url:
+                        type: string
+                        format: uri
+        "404":
+          description: No SSO configured for this domain
+
+  # ---------------------------------------------------------------------------
+  # Patients v2
+  # ---------------------------------------------------------------------------
+  /api/v2/patients:
+    get:
+      tags: [Patients (v2)]
+      summary: List patients (v2)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, discharged, transferred]
+        - name: risk_level
+          in: query
+          schema:
+            type: string
+            enum: [high, medium, low]
+        - name: assigned_doctor_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: q
+          in: query
+          description: Search by name or MRN
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated patient list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientV2ListResponse'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v2/patients/{id}:
+    get:
+      tags: [Patients (v2)]
+      summary: Get patient detail (v2)
+      parameters:
+        - $ref: '#/components/parameters/PatientId'
+      responses:
+        "200":
+          description: Patient with counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  item:
+                    $ref: '#/components/schemas/PatientV2Detail'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+  # ---------------------------------------------------------------------------
+  # Vitals
+  # ---------------------------------------------------------------------------
+  /api/v2/patients/{patient_id}/vitals:
+    get:
+      tags: [Vitals]
+      summary: List vitals readings (v2)
+      parameters:
+        - $ref: '#/components/parameters/PatientIdPath'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - name: vital_type
+          in: query
+          schema:
+            type: string
+            enum: [heart_rate, systolic_bp, diastolic_bp, oxygen_saturation, temperature, respiratory_rate, blood_glucose]
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Paginated vitals list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VitalsListResponse'
+
+  /api/v2/patients/{patient_id}/vitals/stats:
+    get:
+      tags: [Vitals]
+      summary: Statistical summary for a patient's vitals
+      parameters:
+        - $ref: '#/components/parameters/PatientIdPath'
+        - name: hours
+          in: query
+          schema:
+            type: integer
+            default: 24
+            minimum: 1
+            maximum: 720
+      responses:
+        "200":
+          description: Per-vital stats including p50/p95
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VitalsStatsResponse'
+
+  # ---------------------------------------------------------------------------
+  # Organization
+  # ---------------------------------------------------------------------------
+  /api/v1/organization:
+    get:
+      tags: [Organization]
+      summary: Get current organization
+      responses:
+        "200":
+          description: Organization details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Organization'
+
+  /api/v1/organization/usage:
+    get:
+      tags: [Organization]
+      summary: Get plan usage metrics
+      responses:
+        "200":
+          description: Usage against plan limits
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrgUsageResponse'
+
+  # ---------------------------------------------------------------------------
+  # API Keys
+  # ---------------------------------------------------------------------------
+  /api/v1/api-keys:
+    get:
+      tags: [API Keys]
+      summary: List API keys for current org
+      responses:
+        "200":
+          description: List of API keys (key_hash omitted)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ApiKey'
+    post:
+      tags: [API Keys]
+      summary: Create a new API key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiKeyCreateRequest'
+      responses:
+        "201":
+          description: Key created — raw_key shown once
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyCreateResponse'
+
+  /api/v1/api-keys/{id}/rotate:
+    post:
+      tags: [API Keys]
+      summary: Rotate an API key (invalidates old key immediately)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: New raw key returned once
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyCreateResponse'
+
+  /api/v1/api-keys/{id}:
+    delete:
+      tags: [API Keys]
+      summary: Revoke an API key
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Key revoked
+
+  # ---------------------------------------------------------------------------
+  # Webhooks
+  # ---------------------------------------------------------------------------
+  /api/v1/webhooks:
+    get:
+      tags: [Webhooks]
+      summary: List registered webhooks
+      responses:
+        "200":
+          description: Webhook list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Webhook'
+    post:
+      tags: [Webhooks]
+      summary: Register a new webhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookCreateRequest'
+      responses:
+        "201":
+          description: Webhook created
+
+  /api/v1/webhooks/{id}/test:
+    post:
+      tags: [Webhooks]
+      summary: Send a test delivery to the webhook endpoint
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Test delivery queued
+
+  # ---------------------------------------------------------------------------
+  # Audit Logs
+  # ---------------------------------------------------------------------------
+  /api/v1/audit-logs:
+    get:
+      tags: [Audit Logs]
+      summary: Query audit log (admin only)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: user_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Paginated audit log entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogListResponse'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/audit-logs/export:
+    get:
+      tags: [Audit Logs]
+      summary: Export audit log as CSV (enterprise only)
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: CSV file download
+          content:
+            text/csv:
+              schema:
+                type: string
+        "402":
+          description: Enterprise plan required
+
+# ---------------------------------------------------------------------------
+# Components
+# ---------------------------------------------------------------------------
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        default: 1
+        minimum: 1
+    PerPage:
+      name: per_page
+      in: query
+      schema:
+        type: integer
+        default: 25
+        minimum: 1
+        maximum: 100
+    PatientId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PatientIdPath:
+      name: patient_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid authentication
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Insufficient permissions
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: Rate limit exceeded
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+
+    TokenPair:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            access_token:
+              type: string
+            refresh_token:
+              type: string
+            expires_in:
+              type: integer
+              description: Seconds until access_token expires
+            token_type:
+              type: string
+              example: Bearer
+
+    PatientV2:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+        first_name:
+          type: string
+        last_name:
+          type: string
+        date_of_birth:
+          type: string
+          format: date
+        mrn:
+          type: string
+        status:
+          type: string
+          enum: [active, discharged, transferred]
+        risk_score:
+          type: number
+          minimum: 0
+          maximum: 100
+        risk_level:
+          type: string
+          enum: [high, medium, low, unknown]
+        assigned_doctor_id:
+          type: string
+          format: uuid
+          nullable: true
+        last_vital_at:
+          type: string
+          format: date-time
+          nullable: true
+        inserted_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PatientV2Detail:
+      allOf:
+        - $ref: '#/components/schemas/PatientV2'
+        - type: object
+          properties:
+            vitals_count:
+              type: integer
+            active_meds_count:
+              type: integer
+            open_alerts_count:
+              type: integer
+
+    PatientV2ListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PatientV2'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    PaginationMeta:
+      type: object
+      properties:
+        total:
+          type: integer
+        page:
+          type: integer
+        per_page:
+          type: integer
+        total_pages:
+          type: integer
+
+    VitalsReading:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        vital_type:
+          type: string
+          enum: [heart_rate, systolic_bp, diastolic_bp, oxygen_saturation, temperature, respiratory_rate, blood_glucose]
+        value:
+          type: number
+        unit:
+          type: string
+        recorded_at:
+          type: string
+          format: date-time
+        source:
+          type: string
+          enum: [manual, wearable, ehr_import]
+        device_id:
+          type: string
+          nullable: true
+        patient_id:
+          type: string
+          format: uuid
+
+    VitalsListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/VitalsReading'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    VitalStats:
+      type: object
+      properties:
+        count:
+          type: integer
+        min:
+          type: number
+        max:
+          type: number
+        mean:
+          type: number
+        stddev:
+          type: number
+        p50:
+          type: number
+        p95:
+          type: number
+        unit:
+          type: string
+
+    VitalsStatsResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            patient_id:
+              type: string
+              format: uuid
+            window_hours:
+              type: integer
+            reading_count:
+              type: integer
+            vitals:
+              type: object
+              additionalProperties:
+                $ref: '#/components/schemas/VitalStats'
+
+    Organization:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+        plan:
+          type: string
+          enum: [starter, professional, enterprise]
+        sso_enabled:
+          type: boolean
+        sso_provider:
+          type: string
+          nullable: true
+        sso_domain:
+          type: string
+          nullable: true
+        active:
+          type: boolean
+        trial_ends_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    OrgUsageResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            plan:
+              type: string
+            patients:
+              type: object
+              properties:
+                used:
+                  type: integer
+                limit:
+                  type: integer
+            users:
+              type: object
+              properties:
+                used:
+                  type: integer
+                limit:
+                  type: integer
+            trial_ends_at:
+              type: string
+              format: date-time
+              nullable: true
+            trial_expired:
+              type: boolean
+
+    ApiKey:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        key_prefix:
+          type: string
+          description: First 16 chars of the key + '...' for identification
+        scopes:
+          type: array
+          items:
+            type: string
+        active:
+          type: boolean
+        description:
+          type: string
+          nullable: true
+        last_used_at:
+          type: string
+          format: date-time
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        inserted_at:
+          type: string
+          format: date-time
+
+    ApiKeyCreateRequest:
+      type: object
+      required: [name, scopes]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 100
+        description:
+          type: string
+        scopes:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum:
+              - read:patients
+              - write:patients
+              - read:vitals
+              - write:vitals
+              - read:medications
+              - write:medications
+              - read:alerts
+              - write:alerts
+              - read:reports
+              - webhooks:manage
+              - org:admin
+        expires_at:
+          type: string
+          format: date-time
+          description: Omit for non-expiring key
+
+    ApiKeyCreateResponse:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/ApiKey'
+        raw_key:
+          type: string
+          description: Full API key — shown once, store securely
+
+    Webhook:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          items:
+            type: string
+        active:
+          type: boolean
+        description:
+          type: string
+          nullable: true
+        retry_count:
+          type: integer
+        last_success_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_failure_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_failure_reason:
+          type: string
+          nullable: true
+        inserted_at:
+          type: string
+          format: date-time
+
+    WebhookCreateRequest:
+      type: object
+      required: [url, events]
+      properties:
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum:
+              - patient.created
+              - patient.updated
+              - vital.recorded
+              - vital.alert_triggered
+              - medication.adherence_missed
+              - medication.adherence_taken
+              - alert.created
+              - alert.resolved
+              - user.invited
+              - user.deactivated
+        description:
+          type: string
+          maxLength: 255
+        headers:
+          type: object
+          description: Custom request headers (max 10)
+          additionalProperties:
+            type: string
+
+    AuditLogEntry:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        action:
+          type: string
+        user_id:
+          type: string
+          format: uuid
+          nullable: true
+        user_email:
+          type: string
+          nullable: true
+        resource_type:
+          type: string
+          nullable: true
+        resource_id:
+          type: string
+          nullable: true
+        ip_address:
+          type: string
+          nullable: true
+        user_agent:
+          type: string
+          nullable: true
+        metadata:
+          type: object
+        timestamp:
+          type: string
+          format: date-time
+
+    AuditLogListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLogEntry'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
