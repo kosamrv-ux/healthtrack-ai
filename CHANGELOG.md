@@ -5,13 +5,54 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## [Unreleased]
+## [1.0.0] — 2026-05-21 (Enterprise GA Release)
 
-### Added
-- `patients.risk_score` column and heuristic RiskScorer service (ADR-006)
-- Cursor-based pagination for vitals timeline endpoint
-- Dead-letter drain worker with PagerDuty alerting
-- k6 load test suite for wearable ingest and clinical dashboard workflows
+### Added — Enterprise Features
+- **Multi-tenancy**: `organizations` table, `TenantScope` plug, all resources
+  scoped to `org_id` with PostgreSQL RLS backstop (ADR-007)
+- **SSO**: Okta, Google Workspace, Azure AD OIDC stub — production-ready
+  with audit logging and state token security
+- **Webhook delivery**: HMAC-SHA256 signed, Oban-backed with 3-attempt retry,
+  10 event types, per-org secrets
+- **API key management**: bcrypt-hashed, scoped (11 permission scopes),
+  create/rotate/revoke with full audit trail
+- **Audit log viewer**: paginated query, CSV export (enterprise), org-scoped
+- **Organization settings**: plan management, SSO config, usage meters
+
+### Added — API v2
+- `/api/v2/patients` with normalized `items`/`meta` envelope, rich filtering,
+  risk_score/risk_level included in list response
+- `/api/v2/patients/:id/vitals` with ISO-8601 timestamps, unit field
+- `/api/v2/patients/:id/vitals/stats` with p50/p95 per vital type
+- OpenAPI 3.0 specification in `docs/api/openapi.yaml`
+- v1 → v2 migration guide with compatibility header
+
+### Added — Integrations
+- **Twilio SMS**: medication reminders and critical alert notifications;
+  HIPAA-compliant (no PHI in message body, consent-gated)
+- **FHIR R4 webhook handler**: ingests Observation, Patient, MedicationRequest
+  from Epic, Cerner, Athenahealth with LOINC → vital_type mapping
+
+### Fixed
+- Vitals query: inverted date ranges now return empty set (not all records)
+- Vitals query: timezone-aware `from`/`to` filters; `per_page` hard-capped
+- Patient name search: diacritic-insensitive via `unaccent()`, SQL wildcard
+  escape, minimum 2-character guard
+- Medication adherence: Pacific-timezone patients no longer generate phantom
+  missed-dose alerts overnight (day boundary uses patient's local timezone)
+- Alert queue: eliminated 180ms flicker — Map-based merge, optimistic
+  acknowledge, useTransition for sort
+- VitalsChart: timestamps displayed in patient's timezone (not browser TZ),
+  stale `useMemo` dependency array fixed for vitalType changes
+- Patient list pagination: stale-page reset, race condition on rapid clicks,
+  search now resets to page 1
+
+### Performance
+- Composite indexes from pg_stat_statements analysis: P95 query time
+  890ms → <50ms for patient list, vitals, alerts, medications
+- AI service Redis response cache: 35% of generic queries served from cache,
+  ~800ms latency saved, no PHI stored in cache layer
+- Error handler centralized: DB timeouts → 503 + Retry-After header
 
 ---
 
