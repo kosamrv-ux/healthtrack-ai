@@ -1,6 +1,7 @@
 # HealthTrack AI
 
 ![CI](https://github.com/kosamrv-ux/healthtrack-ai/workflows/CI/badge.svg)
+![Version](https://img.shields.io/badge/version-1.0.0-brightgreen.svg)
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Elixir](https://img.shields.io/badge/Elixir-1.16-purple.svg)
 ![Phoenix](https://img.shields.io/badge/Phoenix-1.7-orange.svg)
@@ -9,17 +10,22 @@
 
 **HealthTrack AI** is a real-time patient monitoring SaaS platform that gives clinical teams a unified view of patient vitals, medication adherence, and AI-driven health insights — all in a HIPAA-compliant cloud architecture.
 
+> **v1.0.0 Enterprise GA** — Released May 2026. Multi-tenant, SSO-ready, FHIR R4 integration, API v2.
+> See [CHANGELOG.md](CHANGELOG.md) for full release notes.
+
 ---
 
 ## Features
 
 - **Real-time vitals monitoring** — ingest readings from wearables and medical devices via WebSocket channels; alert clinical staff within seconds of a threshold breach
-- **Medication adherence tracking** — schedule reminders, log doses, and surface missed-dose patterns for care coordinators
+- **Medication adherence tracking** — schedule reminders, log doses, and surface missed-dose patterns for care coordinators; timezone-aware scheduling
 - **Doctor dashboards** — role-gated views with trend charts, alert queues, and patient timelines
-- **Wearable integrations** — plug-in adapters for Apple Health, Fitbit, Withings, and Garmin via OAuth 2.0 + webhook ingest
-- **AI health assistant** — Python FastAPI microservice backed by a fine-tuned clinical NLP model; surfaces triage suggestions without replacing clinical judgment
-- **Audit logging** — immutable event log per HIPAA § 164.312(b); every PHI access is recorded with actor, timestamp, and action
+- **Wearable integrations** — plug-in adapters for Apple Health, Fitbit, Withings, and Garmin via OAuth 2.0 + webhook ingest; 25-hour deduplication window
+- **AI health assistant** — Python FastAPI microservice backed by Claude; Redis response cache for generic queries; never caches clinical decisions
+- **Audit logging** — immutable event log per HIPAA § 164.312(b); every PHI access recorded with actor, timestamp, and action; CSV export for enterprise
 - **HIPAA-compliant architecture** — encryption at rest (RDS + EBS), TLS 1.3 in transit, VPC isolation, KMS-managed keys, BAA-ready AWS deployment
+- **Enterprise features** — multi-tenancy (shared-table + RLS), SSO (Okta/Google Workspace/Azure AD), API key management, webhook delivery, FHIR R4 integration
+- **API v2** — normalized response envelope, rich filtering, p50/p95 vitals stats, full OpenAPI 3.0 specification
 
 ---
 
@@ -235,11 +241,18 @@ healthtrack-ai/
 
 ## Contributing
 
+See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for the full guide, including:
+- Local development setup
+- Branching strategy and commit conventions
+- Testing requirements and coverage targets
+- HIPAA compliance checklist for PRs
+- Code review process and SLA
+
+Quick start:
 1. Fork the repository and create a feature branch: `git checkout -b feat/your-feature`
-2. Follow the [Conventional Commits](https://www.conventionalcommits.org/) spec for commit messages
-3. Run the test suite locally: `make test`
-4. Run linters: `make lint`
-5. Open a pull request against `main`
+2. Follow the [Conventional Commits](https://www.conventionalcommits.org/) spec
+3. Run `make test` and `make lint`
+4. Open a pull request against `main`
 
 ### Code Style
 
@@ -259,6 +272,46 @@ healthtrack-ai/
 
 ---
 
+## Production Deployment
+
+Production runs on AWS. Key deployment notes:
+
+```bash
+# Deploy to production (ECS rolling update via GitHub Actions)
+git push origin main   # triggers CI → deploy workflow on tag or main push
+
+# Manual deployment (requires AWS CLI + ECR access)
+make deploy ENV=production
+
+# Run migrations before/after deploy
+make migrate ENV=production
+
+# Rollback to previous ECS task definition
+make rollback ENV=production
+```
+
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for:
+- Full deployment runbook
+- RDS failover procedure
+- Redis cluster failover
+- CloudFront cache invalidation
+- ECS service scaling
+
+See [docs/DISASTER_RECOVERY.md](docs/DISASTER_RECOVERY.md) for RPO/RTO targets
+and the full DR runbook.
+
+### Production Checklist (before going live with a new org)
+
+- [ ] BAA signed with AWS
+- [ ] BAA signed with Twilio (if SMS enabled)
+- [ ] Org SSO tested in staging
+- [ ] Webhook endpoint verified with test delivery
+- [ ] FHIR subscription configured with EHR team
+- [ ] Audit log retention verified (7 years minimum)
+- [ ] Penetration test scheduled (annual requirement)
+
+---
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
@@ -267,4 +320,4 @@ MIT — see [LICENSE](LICENSE).
 
 ## Security & HIPAA
 
-This platform is designed with HIPAA technical safeguards in mind. If you discover a security vulnerability, please do **not** open a public issue. Email `security@healthtrack.example.com` directly. See [SECURITY.md](SECURITY.md) for our full disclosure policy.
+This platform is designed with HIPAA technical safeguards in mind. If you discover a security vulnerability, please do **not** open a public issue. Email `security@healthtrack-ai.com` directly. See [docs/SECURITY.md](docs/SECURITY.md) for our full disclosure policy and responsible disclosure timeline.
