@@ -5,6 +5,31 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.0.1] — 2026-06-13 (Post-GA Bug Fix Release)
+
+### Fixed
+- **Security**: X-Forwarded-For spoofing allowed rate limit bypass on login endpoint;
+  TrustedIp plug now only honors XFF from known proxy CIDR ranges
+- **API**: Webhook delivery was silently failing — org_id not propagated to
+  DeliveryWorker; EventDispatcher module added as canonical dispatch point
+- **API**: Alert resolution notes silently discarded — changeset updated to persist
+  notes; resolve is now idempotent
+- **API**: ApiKeyAuth plug was running bcrypt scan on every JWT request (40 hashes
+  × 100ms each); now only runs when X-API-Key header is present
+- **Frontend**: Patient detail page crashed with TypeError for new patients with
+  no vitals; null-safe access and "No data" state added
+- **Frontend**: Session timeout warning was never firing (read stale localStorage
+  after JWT storage migration); now reads from in-memory auth store
+- **Frontend**: Dashboard layout sidebar overlap on mobile devices; sidebar is
+  now a proper overlay drawer on < lg screens
+
+### Performance
+- AI service ECS cold start: 31s → 4.2s (lazy Anthropic/Redis init, msgpack LOINC table)
+- Alert threshold evaluation: N+1 query fixed; P95 4200ms → 18ms for 1440-reading batch
+- FHIR ingest controller added for Epic/Cerner/Athena webhook reception
+
+---
+
 ## [1.0.0] — 2026-05-21 (Enterprise GA Release)
 
 ### Added — Enterprise Features
